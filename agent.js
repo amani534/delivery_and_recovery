@@ -1,325 +1,582 @@
-```javascript
-import { randomUUID } from 'node:crypto';
-import { db, timeline } from './db.js';
-import { maskPII } from './privacy.js';
 
-const langOf = (s) => {
-  if (/[தமிழ்]/.test(s) || /[அ-ஹ]/.test(s)) return 'ta';
-  if (/[ऀ-ॿ]/.test(s)) return 'hi';
-  if (/\b(kya|haan|nahi|kal|aaj|bhejo|karna|chahiye|address|bhai)\b/i.test(s)) return 'hinglish';
-  return 'en';
-};
+import { randomUUID } from "node:crypto";
+import { db, timeline } from "./db.js";
+import { TMSClient } from "./tms.js";
+
+// ------------------------------------
+// Multilingual customer messages
+// ------------------------------------
 
 const words = {
   en: {
-    hello: n => `Hi ${n || 'there'}! Your delivery attempt was unsuccessful. I can help arrange another attempt. Would you prefer a new delivery slot?`,
-    slot: 'Please share a suitable date and time window (for example, tomorrow 2–6 PM).',
-    address: 'Please send the corrected full address and 6-digit PIN code.',
-    landmark: 'Please share a nearby landmark to help the delivery partner find you.',
-    prepaid: 'Would you like to switch this order to prepaid? I can record your preference; payment instructions will come from the brand.',
-    confirm: s => `Thanks. I have recorded your request: ${s}.`,
-    refusal: 'No problem. I’ll close this recovery chat. The shipment may be returned according to the brand’s policy.',
-    abuse: 'I’m here to help with delivery only. I’ll close this chat now. You can contact the brand’s support team for other concerns.',
-    stop: 'You are opted out of delivery messages. We will not send further recovery reminders.',
-    ask: 'I can help with a delivery slot, address correction, landmark, or prepaid preference. Which would you like?'
+    hello: (n) =>
+      "Hi " + (n || "there") + "! Your delivery attempt was unsuccessful. I can help arrange another attempt. Would you prefer a new delivery slot?",
+    ask: "Please tell me your preferred delivery date and slot: morning, afternoon, or evening.",
+    address: "Please share your corrected address, city and pincode.",
+    landmark: "Please share a nearby landmark to help our delivery executive.",
+    prepaid: "Would you like to switch to prepaid payment?",
+    rto: "Would you like to cancel the delivery and return the shipment?",
+    confirmed: "Thank you! Your request has been recorded.",
+    stop: "You have been opted out of delivery messages. Thank you.",
+    abuse: "I understand you're upset. I'll arrange for our support team to assist you.",
+    refusal: "No problem. I won't make any changes to your delivery.",
+    fallback: "Sorry, I couldn't understand that. Would you like to reschedule, update your address, or speak to support?"
   },
+
   hi: {
-    hello: n => `नमस्ते ${n || ''}! आपकी डिलीवरी नहीं हो पाई। क्या हम डिलीवरी का नया समय तय करें?`,
-    slot: 'कृपया सुविधाजनक तारीख और समय बताएं।',
-    address: 'कृपया पूरा सही पता और 6 अंकों का पिन कोड भेजें।',
-    landmark: 'कृपया पास का कोई लैंडमार्क बताएं।',
-    prepaid: 'क्या आप प्रीपेड करना चाहेंगे? मैं आपकी पसंद दर्ज कर सकता हूँ।',
-    confirm: s => `धन्यवाद। आपकी रिक्वेस्ट दर्ज कर दी है: ${s}`,
-    refusal: 'कोई बात नहीं। मैं यह चैट बंद कर रहा हूँ।',
-    abuse: 'मैं केवल डिलीवरी में मदद कर सकता हूँ। यह चैट बंद कर रहा हूँ।',
-    stop: 'आपने संदेश बंद करने का अनुरोध किया है। आगे रिमाइंडर नहीं भेजे जाएंगे।',
-    ask: 'मैं नया स्लॉट, पता सुधार, लैंडमार्क या प्रीपेड विकल्प में मदद कर सकता हूँ।'
+    hello: (n) =>
+      "Namaste " + (n || "ji") + "! Aapka delivery attempt unsuccessful raha. Kya aap dobara delivery schedule karna chahenge?",
+    ask: "Kripya delivery date aur slot batayein: morning, afternoon ya evening.",
+    address: "Kripya apna sahi address, city aur pincode share karein.",
+    landmark: "Kripya paas ka landmark batayein.",
+    prepaid: "Kya aap prepaid payment karna chahenge?",
+    rto: "Kya aap delivery cancel karke parcel return karna chahenge?",
+    confirmed: "Dhanyavaad! Aapki request record kar li gayi hai.",
+    stop: "Aapko delivery messages se opt out kar diya gaya hai.",
+    abuse: "Main samajh sakta hoon. Hamari support team aapse contact karegi.",
+    refusal: "Theek hai. Main delivery mein koi change nahi karunga.",
+    fallback: "Maaf kijiye, mujhe samajh nahi aaya. Kya aap reschedule ya address update karna chahenge?"
   },
+
   hinglish: {
-    hello: n => `Hi ${n || ''}! Delivery attempt fail ho gaya. Kya hum new delivery slot book karein?`,
-    slot: 'Please suitable date aur time window bhejo (jaise kal 2–6 PM).',
-    address: 'Correct full address aur 6-digit pincode bhej do.',
-    landmark: 'Nearby landmark share kar do.',
-    prepaid: 'Kya aap prepaid switch karna chahenge? Main preference note kar sakta hoon.',
-    confirm: s => `Thanks! Aapki request note kar di: ${s}.`,
-    refusal: 'Theek hai. Main recovery chat close kar raha hoon.',
-    abuse: 'Main sirf delivery mein help kar sakta hoon. Chat close kar raha hoon.',
-    stop: 'Aap opt out ho gaye hain. Ab recovery messages nahi bheje jayenge.',
-    ask: 'Main new slot, address correction, landmark ya prepaid option mein help kar sakta hoon.'
+    hello: (n) =>
+      "Hi " + (n || "there") + "! Aapka delivery attempt unsuccessful raha. Kya aap new delivery slot prefer karenge?",
+    ask: "Please apni preferred delivery date aur slot bataiye: morning, afternoon ya evening.",
+    address: "Please apna correct address, city aur pincode share kariye.",
+    landmark: "Please nearby landmark share kariye.",
+    prepaid: "Kya aap payment ko prepaid mein switch karna chahenge?",
+    rto: "Kya aap delivery cancel karke parcel return karwana chahenge?",
+    confirmed: "Thank you! Aapki request successfully record ho gayi hai.",
+    stop: "Aapko delivery messages se opt out kar diya gaya hai.",
+    abuse: "I understand. Hamari support team aapki help karegi.",
+    refusal: "No problem. Delivery mein koi change nahi kiya jayega.",
+    fallback: "Sorry, samajh nahi aaya. Reschedule, address update ya support mein se kya chahiye?"
   },
+
   ta: {
-    hello: n => `வணக்கம் ${n || ''}! உங்கள் பார்சலை வழங்க முடியவில்லை. மீண்டும் எப்போது வழங்கலாம்?`,
-    slot: 'உங்களுக்கு ஏற்ற தேதி மற்றும் நேரத்தை தெரிவிக்கவும்.',
-    address: 'சரியான முழு முகவரி மற்றும் 6 இலக்க அஞ்சல் குறியீட்டை அனுப்பவும்.',
-    landmark: 'அருகிலுள்ள அடையாள இடத்தை தெரிவிக்கவும்.',
-    prepaid: 'முன்பணம் செலுத்தும் முறைக்கு மாற விரும்புகிறீர்களா? உங்கள் விருப்பத்தை பதிவு செய்கிறேன்.',
-    confirm: s => `நன்றி. உங்கள் கோரிக்கை பதிவு செய்யப்பட்டது: ${s}`,
-    refusal: 'பரவாயில்லை. இந்த உரையாடலை முடிக்கிறேன்.',
-    abuse: 'விநியோகம் தொடர்பாக மட்டுமே உதவ முடியும். உரையாடலை முடிக்கிறேன்.',
-    stop: 'செய்திகளை நிறுத்தியுள்ளீர்கள். இனி நினைவூட்டல் அனுப்பப்படாது.',
-    ask: 'புதிய நேரம், முகவரி திருத்தம், அடையாள இடம் அல்லது முன்பணம் குறித்து உதவ முடியும்.'
+    hello: (n) =>
+      "Vanakkam " + (n || "customer") + "! Ungal delivery attempt unsuccessful. Marubadiyum delivery arrange seyyalama?",
+    ask: "Ungaluku vendiya delivery date matrum slot sollunga: morning, afternoon, evening.",
+    address: "Ungal sariyana address, city matrum pincode share seyyunga.",
+    landmark: "Arugil ulla landmark sollunga.",
+    prepaid: "Prepaid payment-ku maatra virumbugireergala?",
+    rto: "Delivery cancel seithu parcel return seiyya virumbugireergala?",
+    confirmed: "Nandri! Ungal request record seiyappattathu.",
+    stop: "Delivery messages niruthappattathu.",
+    abuse: "Ungal pirachanai purigirathu. Support team ungalai thodarbu kollum.",
+    refusal: "Paravaillai. Delivery-il maatram seiyyappadathu.",
+    fallback: "Mannikkavum, puriyavillai. Reschedule allathu address update seiyya virumbugireergala?"
   }
 };
 
-const pick = (l, k, ...a) => (words[l] || words.en)[k](...a);
+function pick(language, key, ...args) {
+  const lang = words[language] || words.en;
+  const value = lang[key] ?? words.en[key];
 
-function outcomeFrom(text) {
-  const t = text.trim();
-  const pin = t.match(/\b\d{6}\b/);
+  return typeof value === "function"
+    ? value(...args)
+    : value;
+}
 
-  const slot = /tomorrow|today|morning|evening|afternoon|\b\d{1,2}(:\d\d)?\s*(am|pm)?\b|कल|आज|நாளை/i.test(t);
+// ------------------------------------
+// Utility functions
+// ------------------------------------
 
-  if (pin) {
+function now() {
+  return new Date().toISOString();
+}
+
+function normalizeLanguage(language) {
+  const value = String(language || "en").toLowerCase();
+
+  if (value.startsWith("hi")) return "hi";
+  if (value.includes("hinglish")) return "hinglish";
+  if (value.startsWith("ta")) return "ta";
+
+  return "en";
+}
+
+function maskPII(value) {
+  if (!value) return "";
+
+  return String(value)
+    .replace(
+      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+      "[EMAIL]"
+    )
+    .replace(/\b\d{10}\b/g, "[PHONE]");
+}
+
+function addTimeline(awb, event, detail = {}) {
+  try {
+    timeline(awb, event, detail);
+  } catch (error) {
+    console.error("Timeline error:", error.message);
+  }
+}
+
+function saveMessage(conversationId, sender, body) {
+  const message = String(body || "");
+
+  db.prepare(`
+    INSERT INTO messages
+    (conversation_id, sender, body, created_at)
+    VALUES (?, ?, ?, ?)
+  `).run(
+    conversationId,
+    sender,
+    maskPII(message),
+    now()
+  );
+
+  return {
+    conversation_id: conversationId,
+    sender,
+    body: message,
+    created_at: now()
+  };
+}
+
+export function addMessage(conversationId, sender, body) {
+  return saveMessage(conversationId, sender, body);
+}
+
+function getConversation(id) {
+  return db.prepare(
+    "SELECT * FROM conversations WHERE id = ?"
+  ).get(id);
+}
+
+function getShipment(awb) {
+  return db.prepare(
+    "SELECT * FROM shipments WHERE awb = ?"
+  ).get(awb);
+}
+
+function updateConversation(id, values) {
+  const fields = Object.keys(values);
+
+  if (!fields.length) return;
+
+  const assignments = fields.map((field) => `${field} = ?`).join(", ");
+  const params = fields.map((field) => values[field]);
+
+  db.prepare(
+    `UPDATE conversations SET ${assignments} WHERE id = ?`
+  ).run(...params, id);
+}
+
+// ------------------------------------
+// TMS integration
+// ------------------------------------
+
+async function writeTmsAction(awb, action, payload = {}) {
+  try {
+    const client = new TMSClient();
+
+    if (typeof client.writeAction !== "function") {
+      console.warn("TMS writeAction is unavailable.");
+      return { success: false, error: "TMS write method unavailable" };
+    }
+
+    const idempotencyKey = randomUUID();
+
+    const result = await client.writeAction(
+      awb,
+      action,
+      payload,
+      idempotencyKey
+    );
+
+    addTimeline(awb, "tms_writeback", {
+      action,
+      success: true
+    });
+
+    return { success: true, data: result };
+  } catch (error) {
+    console.error("TMS writeback failed:", error.message);
+
+    addTimeline(awb, "tms_writeback_failed", {
+      action,
+      error: error.message
+    });
+
+    return { success: false, error: error.message };
+  }
+}
+
+// ------------------------------------
+// Start a conversation
+// ------------------------------------
+
+export async function startConversation(awb) {
+  if (!awb) {
+    throw new Error("AWB number is required");
+  }
+
+  let shipment = getShipment(awb);
+
+  if (!shipment) {
+    try {
+      const client = new TMSClient();
+      const tmsData = await client.getNdrByAwb(awb);
+
+      if (tmsData) {
+        const customer = tmsData.customer || {};
+
+        shipment = {
+          awb,
+          customer_name:
+            tmsData.customer_name ||
+            customer.name ||
+            "Customer",
+          phone:
+            tmsData.phone ||
+            customer.phone ||
+            "",
+          language: normalizeLanguage(tmsData.language),
+          reason:
+            tmsData.reason ||
+            tmsData.reason_code ||
+            "delivery_failed",
+          status: "open",
+          address: tmsData.address || "",
+          pincode: tmsData.pincode || "",
+          landmark: tmsData.landmark || "",
+          created_at: now(),
+          updated_at: now()
+        };
+
+        db.prepare(`
+          INSERT OR REPLACE INTO shipments
+          (awb, customer_name, phone, language, reason, status,
+           address, pincode, landmark, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          shipment.awb,
+          shipment.customer_name,
+          shipment.phone,
+          shipment.language,
+          shipment.reason,
+          shipment.status,
+          shipment.address,
+          shipment.pincode,
+          shipment.landmark,
+          shipment.created_at,
+          shipment.updated_at
+        );
+      }
+    } catch (error) {
+      console.error("Shipment lookup failed:", error.message);
+    }
+  }
+
+  if (!shipment) {
+    throw new Error("Shipment not found for AWB: " + awb);
+  }
+
+  const existing = db.prepare(`
+    SELECT * FROM conversations
+    WHERE awb = ? AND state = 'active'
+    ORDER BY created_at DESC
+    LIMIT 1
+  `).get(awb);
+
+  if (existing) {
     return {
-      type: 'address_update',
-      pincode: pin[0],
-      address: t
+      conversation_id: existing.id,
+      awb,
+      messages: db.prepare(`
+        SELECT * FROM messages
+        WHERE conversation_id = ?
+        ORDER BY id ASC
+      `).all(existing.id)
     };
   }
 
-  if (/landmark|near |opposite|beside|பக்கத்தில்|लैंडमार्क/i.test(t)) {
-    return { type: 'landmark', landmark: t };
-  }
-
-  if (/prepaid|pay online|online payment|प्रीपेड|முன்பணம்/i.test(t)) {
-    return { type: 'prepaid' };
-  }
-
-  if (slot) {
-    return { type: 'reschedule', slot: t };
-  }
-
-  if (/no longer want|cancel|don't want|not needed|मत चाहिए|வேண்டாம்/i.test(t)) {
-    return { type: 'rto' };
-  }
-
-  return null;
-}
-
-export function startConversation(ndr) {
-  const awb = String(
-    ndr.awb || ndr.awb_number || ndr.shipment_awb || ''
-  );
-
-  if (!awb) throw new Error('NDR record has no AWB');
-
-  // FIX: SQL string value uses single quotes.
-  const old = db.prepare(
-    "SELECT * FROM conversations WHERE awb=? AND state='active'"
-  ).get(awb);
-
-  if (old) return old.id;
-
   const id = randomUUID();
-  const reason = String(
-    ndr.reason || ndr.failure_reason || ndr.ndr_reason || 'delivery failed'
-  );
+  const createdAt = now();
 
-  const ship = {
+  db.prepare(`
+    INSERT INTO conversations
+    (id, awb, state, opted_out, human_takeover,
+     reminder_sent, created_at, updated_at)
+    VALUES (?, ?, 'active', 0, 0, 0, ?, ?)
+  `).run(id, awb, createdAt, createdAt);
+
+  const language = normalizeLanguage(shipment.language);
+  const greeting = pick(language, "hello", shipment.customer_name);
+
+  saveMessage(id, "agent", greeting);
+
+  addTimeline(awb, "conversation_started", {
+    conversation_id: id
+  });
+
+  return {
+    conversation_id: id,
     awb,
-    customer_name: ndr.customer_name || ndr.name || 'Customer',
-    phone: ndr.phone || ndr.mobile || '',
-    language: ndr.language || 'en',
-    reason,
-    status: 'open',
-    address: ndr.address || '',
-    pincode: ndr.pincode || '',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString()
+    messages: db.prepare(`
+      SELECT * FROM messages
+      WHERE conversation_id = ?
+      ORDER BY id ASC
+    `).all(id)
   };
-
-  db.prepare(`
-    INSERT INTO shipments(
-      awb, customer_name, phone, language, reason,
-      status, address, pincode, created_at, updated_at
-    )
-    VALUES(
-      @awb, @customer_name, @phone, @language, @reason,
-      @status, @address, @pincode, @created_at, @updated_at
-    )
-    ON CONFLICT(awb) DO UPDATE SET
-      reason=excluded.reason,
-      updated_at=excluded.updated_at
-  `).run(ship);
-
-  db.prepare(`
-    INSERT INTO conversations(id, awb, created_at, updated_at)
-    VALUES(?,?,?,?)
-  `).run(id, awb, new Date().toISOString(), new Date().toISOString());
-
-  const l = ship.language;
-
-  const intro = /wrong address|address/i.test(reason)
-    ? pick(l, 'address')
-    : pick(l, 'hello', ship.customer_name);
-
-  addMessage(id, 'agent', intro);
-  timeline(awb, 'conversation_started', { reason });
-
-  return id;
 }
 
-export function addMessage(id, sender, body) {
-  db.prepare(`
-    INSERT INTO messages(conversation_id, sender, body, created_at)
-    VALUES(?,?,?,?)
-  `).run(id, sender, body, new Date().toISOString());
-}
+// ------------------------------------
+// Message intent detection
+// ------------------------------------
 
-export async function handleCustomerMessage(id, text, tms) {
-  const c = db.prepare(
-    'SELECT * FROM conversations WHERE id=?'
-  ).get(id);
+function detectIntent(text) {
+  const value = String(text || "").toLowerCase().trim();
 
-  if (!c) throw new Error('Conversation not found');
-
-  const s = db.prepare(
-    'SELECT * FROM shipments WHERE awb=?'
-  ).get(c.awb);
-
-  if (c.opted_out) {
-    return [{ text: 'You are opted out.' }];
-  }
-
-  addMessage(id, 'customer', text);
-
-  db.prepare(`
-    UPDATE conversations
-    SET last_customer_at=?, updated_at=?
-    WHERE id=?
-  `).run(new Date().toISOString(), new Date().toISOString(), id);
-
-  const l = langOf(text);
-
-  db.prepare(
-    'UPDATE shipments SET language=? WHERE awb=?'
-  ).run(l, c.awb);
-
-  const t = text.trim().toLowerCase();
-
-  if (t === 'stop' || t === 'unsubscribe') {
-    db.prepare(
-      "UPDATE conversations SET opted_out=1, state='closed' WHERE id=?"
-    ).run(id);
-
-    const msg = pick(l, 'stop');
-    addMessage(id, 'agent', msg);
-    timeline(c.awb, 'opt_out', {});
-
-    return [{ text: msg }];
-  }
-
-  if (/fuck|idiot|stupid|abuse|போடா|முட்டாள்|बकवास/i.test(t)) {
-    db.prepare(
-      "UPDATE conversations SET state='closed' WHERE id=?"
-    ).run(id);
-
-    const msg = pick(l, 'abuse');
-    addMessage(id, 'agent', msg);
-    timeline(c.awb, 'closed_abuse', {});
-
-    return [{ text: msg }];
-  }
-
-  if (/no|nope|refuse|don't want|not interested|வேண்டாம்|नहीं चाहिए/i.test(t)) {
-    const msg = pick(l, 'refusal');
-
-    db.prepare(
-      "UPDATE conversations SET state='closed', outcome='rto' WHERE id=?"
-    ).run(id);
-
-    addMessage(id, 'agent', msg);
-
-    await safeWrite(tms, c.awb, 'rto_confirmed', {
-      reason: 'customer_refused'
-    });
-
-    timeline(c.awb, 'rto_confirmed', {
-      source: 'customer_refusal'
-    });
-
-    return [{ text: msg }];
-  }
-
-  const o = outcomeFrom(text);
-
-  if (!o) {
-    const msg = pick(l, 'ask');
-    addMessage(id, 'agent', msg);
-    return [{ text: msg }];
+  if (
+    /^(stop|unsubscribe|quit|cancel messages)$/i.test(value) ||
+    /\bstop messages\b/.test(value)
+  ) {
+    return "stop";
   }
 
   if (
-    o.type === 'address_update' &&
-    (!/^\d{6}$/.test(o.pincode) || /^0+$/.test(o.pincode))
+    /\b(reschedule|new slot|delivery date|tomorrow|morning|afternoon|evening)\b/.test(value)
   ) {
-    const msg = pick(l, 'address');
-    addMessage(id, 'agent', msg);
-    return [{ text: msg }];
+    return "reschedule";
   }
 
-  const action =
-    o.type === 'reschedule' ? 'reattempt_scheduled' :
-    o.type === 'address_update' ? 'address_updated' :
-    o.type === 'landmark' ? 'landmark_added' :
-    o.type === 'prepaid' ? 'prepaid_requested' :
-    'rto_confirmed';
-
-  const summary =
-    o.type === 'reschedule' ? `new slot: ${o.slot}` :
-    o.type === 'address_update' ? `address: ${o.address}` :
-    o.type === 'landmark' ? `landmark: ${o.landmark}` :
-    'prepaid preference';
-
-  try {
-    await safeWrite(tms, c.awb, action, o);
-
-    if (o.type === 'address_update') {
-      db.prepare(
-        'UPDATE shipments SET address=?, pincode=? WHERE awb=?'
-      ).run(o.address, o.pincode, c.awb);
-    }
-
-    if (o.type === 'landmark') {
-      db.prepare(
-        'UPDATE shipments SET landmark=? WHERE awb=?'
-      ).run(o.landmark, c.awb);
-    }
-
-    // FIX: SQL string value uses single quotes.
-    db.prepare(`
-      UPDATE conversations
-      SET outcome=?, state='closed', updated_at=?
-      WHERE id=?
-    `).run(action, new Date().toISOString(), id);
-
-    db.prepare(
-      'UPDATE shipments SET status=? WHERE awb=?'
-    ).run(action, c.awb);
-
-    timeline(c.awb, action, o);
-
-    const msg = pick(l, 'confirm', summary);
-    addMessage(id, 'agent', msg);
-
-    return [{ text: msg }];
-
-  } catch (e) {
-    const msg =
-      'I have your details, but the delivery system is temporarily unavailable. Our operations team will retry this update. I will not mark it confirmed yet.';
-
-    addMessage(id, 'agent', msg);
-    return [{ text: msg }];
+  if (
+    /\b(address|wrong address|change address|pincode|pin code)\b/.test(value)
+  ) {
+    return "address";
   }
+
+  if (/\b(landmark|nearby place)\b/.test(value)) {
+    return "landmark";
+  }
+
+  if (
+    /\b(prepaid|pay online|online payment)\b/.test(value)
+  ) {
+    return "prepaid";
+  }
+
+  if (
+    /\b(return|rto|cancel delivery|don't want|do not want)\b/.test(value)
+  ) {
+    return "rto";
+  }
+
+  if (
+    /\b(agent|human|support|representative|call me)\b/.test(value)
+  ) {
+    return "human";
+  }
+
+  if (
+    /\b(idiot|stupid|abuse|useless|worst service)\b/.test(value)
+  ) {
+    return "abuse";
+  }
+
+  if (/^(yes|yeah|ok|okay|sure|haan|ha|ama|ஆம்)$/i.test(value)) {
+    return "yes";
+  }
+
+  if (/^(no|nope|nah|nahi|illa)$/i.test(value)) {
+    return "no";
+  }
+
+  return "unknown";
 }
 
-async function safeWrite(tms, awb, action, payload) {
-  const { createHash } = await import('node:crypto');
+// ------------------------------------
+// Customer message handler
+// ------------------------------------
 
-  const key = createHash('sha256')
-    .update(`${awb}:${action}:${JSON.stringify(payload)}`)
-    .digest('hex');
+export async function handleCustomerMessage(conversationId, text) {
+  const conversation = getConversation(conversationId);
 
-  return tms.writeAction(awb, action, payload, key);
+  if (!conversation) {
+    throw new Error("Conversation not found");
+  }
+
+  if (conversation.state !== "active") {
+    return {
+      conversation_id: conversationId,
+      reply: "This conversation is closed.",
+      state: conversation.state
+    };
+  }
+
+  const customerText = String(text || "").trim();
+
+  if (!customerText) {
+    throw new Error("Message cannot be empty");
+  }
+
+  saveMessage(conversationId, "customer", customerText);
+
+  updateConversation(conversationId, {
+    last_customer_at: now(),
+    updated_at: now()
+  });
+
+  const shipment = getShipment(conversation.awb);
+  const language = normalizeLanguage(shipment?.language);
+  const intent = detectIntent(customerText);
+
+  let reply = pick(language, "fallback");
+  let outcome = null;
+
+  // Customer opted out
+  if (intent === "stop") {
+    updateConversation(conversationId, {
+      opted_out: 1,
+      state: "closed",
+      outcome: "opt_out",
+      updated_at: now()
+    });
+
+    await writeTmsAction(conversation.awb, "opt_out", {});
+
+    reply = pick(language, "stop");
+    outcome = "opt_out";
+  }
+
+  // Customer requests human support
+  else if (intent === "human" || intent === "abuse") {
+    updateConversation(conversationId, {
+      human_takeover: 1,
+      updated_at: now()
+    });
+
+    addTimeline(conversation.awb, "human_takeover", {
+      conversation_id: conversationId,
+      reason: intent
+    });
+
+    reply = pick(language, intent === "abuse" ? "abuse" : "fallback");
+    outcome = "human_takeover";
+  }
+
+  // Reschedule request
+  else if (intent === "reschedule") {
+    const dateMatch = customerText.match(
+      /\b(20\d{2}-\d{2}-\d{2})\b/
+    );
+
+    const slotMatch = customerText.match(
+      /\b(morning|afternoon|evening)\b/i
+    );
+
+    if (dateMatch && slotMatch) {
+      const date = dateMatch[1];
+      const slot = slotMatch[1].toLowerCase();
+
+      const result = await writeTmsAction(
+        conversation.awb,
+        "reattempt",
+        {
+          date,
+          slot,
+          note: "Customer requested a new delivery attempt"
+        }
+      );
+
+      if (result.success) {
+        reply = pick(language, "confirmed");
+        outcome = "rescheduled";
+        updateConversation(conversationId, {
+          state: "closed",
+          outcome,
+          updated_at: now()
+        });
+      } else {
+        reply = pick(language, "ask");
+      }
+    } else {
+      reply = pick(language, "ask");
+    }
+  }
+
+  // Address update
+  else if (intent === "address") {
+    reply = pick(language, "address");
+  }
+
+  // Landmark update
+  else if (intent === "landmark") {
+    reply = pick(language, "landmark");
+  }
+
+  // Prepaid request
+  else if (intent === "prepaid") {
+    const result = await writeTmsAction(
+      conversation.awb,
+      "payment_mode",
+      { mode: "prepaid" }
+    );
+
+    if (result.success) {
+      reply = pick(language, "confirmed");
+      outcome = "prepaid";
+    } else {
+      reply = pick(language, "prepaid");
+    }
+  }
+
+  // RTO request
+  else if (intent === "rto") {
+    const result = await writeTmsAction(
+      conversation.awb,
+      "rto",
+      { reason: "Customer requested return" }
+    );
+
+    if (result.success) {
+      reply = pick(language, "confirmed");
+      outcome = "rto";
+
+      updateConversation(conversationId, {
+        state: "closed",
+        outcome: "rto",
+        updated_at: now()
+      });
+    } else {
+      reply = pick(language, "rto");
+    }
+  }
+
+  // Yes / No
+  else if (intent === "yes") {
+    reply = pick(language, "ask");
+  } else if (intent === "no") {
+    reply = pick(language, "refusal");
+
+    updateConversation(conversationId, {
+      state: "closed",
+      outcome: "declined",
+      updated_at: now()
+    });
+
+    outcome = "declined";
+  }
+
+  saveMessage(conversationId, "agent", reply);
+
+  addTimeline(conversation.awb, "customer_message_handled", {
+    conversation_id: conversationId,
+    intent,
+    outcome
+  });
+
+  return {
+    conversation_id: conversationId,
+    awb: conversation.awb,
+    intent,
+    outcome,
+    reply,
+    state: getConversation(conversationId)?.state || "active"
+  };
 }
-```
